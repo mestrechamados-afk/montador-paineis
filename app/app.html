@@ -4650,7 +4650,7 @@ function buildDriven(l,g,r,len){
     const label=(txt,w,h,x,y,z,bg,fg)=>{const t=canvasTex(w*25,h*25,(c,cw,ch)=>{c.fillStyle=bg;c.fillRect(0,0,cw,ch);c.fillStyle=fg;c.font=`700 ${ch*0.62}px "Barlow Condensed",sans-serif`;c.textBaseline='middle';c.fillText(txt,cw*0.05,ch*0.54)},4);
       const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshStandardMaterial({map:t.t}));m.position.set(x,y,z);g.add(m);return m};
     guardCoupling();
-    // bomba centrífuga acoplada ao motor, os dois sobre a base do pedestal (600 mm do piso)
+    // bomba centrífuga acoplada ao motor, os dois sobre a base do pedestal (900 mm do piso)
     const R0=r*0.95,vx=cx+r*0.95,pc=paint('#3b6c93'),yS=-r*1.25;
     const brg=P(bx(r*0.8,r*0.7,r*0.7,pc));brg.position.set(cx+r*0.3,-r*0.1,0);
     const vol=P(cyl(R0,R0,r*0.75,pc,36));vol.rotation.z=Math.PI/2;vol.position.set(vx,0,0);
@@ -4682,7 +4682,7 @@ function buildDriven(l,g,r,len){
     const xL1=vx+r*0.38+0.9,filL=3.6,xF0=xL1+0.9,xF1=xF0+filL,xL2=xF1+0.9,xA=xL2+1.2;
     // tanques 550 (altura) × 300 (largura) × 700 (profundidade) mm no piso, sobre calços: topo 150 mm abaixo do tubo
     const tH=5.5,tW=3,tD=7,pad=Math.max(0.1,(Hh-rH-1.5)-tH-yF),yT0=yF+pad,yT1=yT0+tH;
-    const xb0=xA+3.2,xbL=xb0+(NT-1)*sp,xh1=xbL+tW/2+2.4,LH=xh1-xF1;
+    const xb0=xA+4.0,xbL=xb0+(NT-1)*sp,xh1=xbL+tW/2+2.4,LH=xh1-xF1;
     tube([[vx+r*0.38,Hh,0],[xh1,Hh,0]],rH,pvc);
     luv(xL1);luv(xL2);union(xA);
     const fil=P(cyl(1.25,1.25,filL,grey,28));fil.rotation.z=Math.PI/2;fil.position.set((xF0+xF1)/2,Hh,0);
@@ -4697,39 +4697,80 @@ function buildDriven(l,g,r,len){
     const zRet=tD/2+1.1,yRet=yF+0.45,zIn=1.9;
     for(let i=0;i<NT;i++){const xb=xb0+i*sp;
       const ring=P(new THREE.Mesh(new THREE.TorusGeometry(rH*1.12,0.12,8,20),dark));ring.rotation.y=Math.PI/2;ring.position.set(xb,Hh,0); // anel
-      const luva=P(cyl(rB*1.55,rB*1.55,0.7,pvc,14));luva.rotation.x=Math.PI/2;luva.position.set(xb,Hh,rH+0.4); // luva 2"×1"
-      tube([[xb,Hh,rH],[xb,Hh,zIn],[xb,yT1+0.05,zIn]],rB,pvc); // ramal e curva até a tampa
-      const vb=P(bx(0.8,0.8,0.8,red));vb.position.set(xb,Hh,rH+1.35); // registro 2"
-      const hdl=P(bx(0.14,0.22,1.3,red));hdl.position.set(xb,Hh+0.55,rH+1.35);
-      flange(xb,yT1+0.2,zIn,rB);
+      // ramal Ø2" ao lado do tanque: anel no tubo, luva 2"×1", desce, válvula esfera, curva e entra na lateral do tanque, 150 mm acima da base
+      const xr=xb-tW/2-0.75,yIn=yT0+1.5; // entrada lateral a 150 mm da base do tanquering.position.x=xr;
+      const luva=P(cyl(rB*1.55,rB*1.55,0.7,pvc,14));luva.position.set(xr,Hh-rH-0.3,0); // luva 2"×1"
+      tube([[xr,Hh-rH,0],[xr,yIn,0],[xb-tW/2,yIn,0]],rB,pvc); // ramal, curva 2" e entrada lateral
+      const vb=P(bx(0.8,0.8,0.8,red));vb.position.set(xr,yT1-0.1,0); // válvula esfera 2"
+      const hdl=P(bx(0.22,0.14,1.3,red));hdl.position.set(xr-0.5,yT1-0.1,0.4);hdl.rotation.y=0.6;
+      flange(xb-tW/2-0.12,yIn,0,rB,'x');
       // tanque retangular com tampa, reforços e saída na base
-      [[-tW/2+0.4,-tD/2+0.6],[tW/2-0.4,-tD/2+0.6],[-tW/2+0.4,tD/2-0.6],[tW/2-0.4,tD/2-0.6]].forEach(([dx,dz])=>{const cp=P(bx(0.7,pad,0.7,dark));cp.position.set(xb+dx,yF+pad/2,dz)}); // calços
       const body=P(bx(tW,tH,tD,tkF));body.position.set(xb,yT0+tH/2,0);
       const lid=P(bx(tW+0.15,0.18,tD+0.15,tkFD));lid.position.set(xb,yT1+0.09,0);
       for(let k=1;k<3;k++){const rb=P(bx(tW+0.08,0.14,tD+0.08,tkFD));rb.position.set(xb,yT0+k*tH/3,0)}
       label('TANQUE '+(i+1),2.4,0.55,xb,yT0+tH*0.62,tD/2+0.06,'#2c4a40','#ffffff');
       tube([[xb,yT0+0.6,tD/2],[xb,yT0+0.6,zRet],[xb,yRet,zRet]],rB,pvcR); // saída para o retorno
       const vr=P(bx(0.6,0.6,0.6,red));vr.position.set(xb,yT0+0.6,tD/2+0.55)}
+    // mureta de alvenaria sob os tanques (altura calculada para 150 mm entre o tubo e o topo dos tanques)
+    {const mx0=xb0-tW/2-0.9,mx1=xbL+tW/2+0.6,mL=mx1-mx0,mD=tD+0.4;
+     const bc=document.createElement('canvas');bc.width=256;bc.height=192;const c=bc.getContext('2d');
+     c.fillStyle='#cfc8bc';c.fillRect(0,0,256,192);
+     for(let rw=0;rw<3;rw++){const off=rw%2?64:0;for(let k=-1;k<3;k++){const x=k*128+off;c.fillStyle=['#b5523b','#a94a35','#bd5a40'][(k+rw+3)%3];c.fillRect(x+4,rw*64+4,120,56)}}
+     const bt=rx=>{const t=new THREE.CanvasTexture(bc);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,Math.max(1,pad/3));return t};
+     const bm=rx=>new THREE.MeshStandardMaterial({map:bt(rx),roughness:0.9});
+     const cap=new THREE.MeshStandardMaterial({color:'#9a9690',roughness:0.85});
+     const mw=new THREE.Mesh(new THREE.BoxGeometry(mL,pad,mD),[bm(mD/4),bm(mD/4),cap,cap,bm(mL/4),bm(mL/4)]);
+     mw.castShadow=mw.receiveShadow=true;mw.position.set((mx0+mx1)/2,yF+pad/2,0);g.add(mw);
+     label('MURETA',1.8,0.5,mx0+1.4,yF+pad/2,mD/2+0.03,'rgba(255,255,255,.9)','#1b2a35')}
     // coletor de retorno na frente dos tanques, volta ao reservatório
-    const xRt=xA+1.6,zFt=tkZ+tkR+1.0;
+    const xRt=xA+0.8,zFt=tkZ+tkR+1.0;
     tube([[xbL,yRet,zRet],[xRt,yRet,zRet],[xRt,yRet,zFt],[xRt,yF+tkH+1.6,zFt],[tkX+1.2,yF+tkH+1.6,tkZ+0.6],[tkX+1.2,yF+tkH+0.6,tkZ+0.6]],rH*0.9,pvcR);
     label('RETORNO',2.4,0.6,xb0+2,yRet+0.9,zRet+0.6,'rgba(255,255,255,.9)','#1b2a35');
     // fim do tubo: anel, manômetro e cap
     union(xh1-2.0);
     const cap=P(new THREE.Mesh(new THREE.SphereGeometry(rH*1.25,18,12,0,Math.PI*2,0,Math.PI/2),pvc));cap.rotation.z=-Math.PI/2;cap.position.set(xh1,Hh,0);
     const capR=P(cyl(rH*1.25,rH*1.25,0.4,pvc,20));capR.rotation.z=Math.PI/2;capR.position.set(xh1-0.2,Hh,0);
-    tube([[xh1-1.0,Hh+rH,0],[xh1-1.0,Hh+2.4,0]],0.12,steel);
-    const gb=P(cyl(0.95,0.95,0.4,red,28));gb.rotation.x=Math.PI/2;gb.position.set(xh1-1.0,Hh+3.3,0);
-    const gdial=canvasTex(60,60,(c,cw,ch)=>{c.fillStyle='#fafafa';c.beginPath();c.arc(cw/2,ch/2,cw*0.48,0,7);c.fill();c.strokeStyle='#222';c.lineWidth=cw*0.02;
-      for(let k=0;k<=10;k++){const a=Math.PI*0.75+k*Math.PI*0.15;c.beginPath();c.moveTo(cw/2+Math.cos(a)*cw*0.36,ch/2+Math.sin(a)*ch*0.36);c.lineTo(cw/2+Math.cos(a)*cw*0.44,ch/2+Math.sin(a)*ch*0.44);c.stroke()}
-      c.fillStyle='#222';c.font=`700 ${ch*0.13}px "Barlow Condensed",sans-serif`;c.fillText('bar',cw*0.42,ch*0.75)},4);
-    const gface=new THREE.Mesh(new THREE.CircleGeometry(0.85,28),new THREE.MeshStandardMaterial({map:gdial.t}));gface.position.set(xh1-1.0,Hh+3.3,0.21);g.add(gface);
-    const needle=new THREE.Group();needle.position.set(xh1-1.0,Hh+3.3,0.24);g.add(needle);
-    const nd=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.7,0.03),mat('#c62828'));nd.position.y=0.3;needle.add(nd);
+    // manômetro Ø100 mm em glicerina: caixa inox, escala dupla bar (preto) / psi (vermelho), faixa vermelha, ponteiro preto e cubo de latão
+    const gX=xh1-1.0,gY=Hh+3.0,gR=0.62,inox=new THREE.MeshStandardMaterial({color:'#d9dde0',metalness:0.95,roughness:0.18});
+    tube([[gX,Hh+rH,0],[gX,gY-gR-0.35,0]],0.1,inox); // niple
+    const hexN=P(new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,0.3,6),inox));hexN.position.set(gX,gY-gR-0.2,0); // sextavado de conexão
+    const gCase=P(new THREE.Mesh(new THREE.CylinderGeometry(gR,gR,0.32,40),inox));gCase.rotation.x=Math.PI/2;gCase.position.set(gX,gY,0);
+    const gBez=P(new THREE.Mesh(new THREE.TorusGeometry(gR,0.07,12,40),inox));gBez.position.set(gX,gY,0.17); // aro
+    const gdial=canvasTex(100,100,(c,cw,ch)=>{const X=cw/2,Y=ch/2,Rr=cw*0.49,A=v=>Math.PI*0.75+v*Math.PI*1.5;
+      c.fillStyle='#f7f8f8';c.beginPath();c.arc(X,Y,Rr,0,7);c.fill();c.translate(X,Y);c.scale(0.86,0.86);c.translate(-X,-Y);
+      const bar2a=b=>A(b/10),psi2a=q=>A(q/14.5038/10);
+      // faixa vermelha 125–145 psi
+      c.strokeStyle='#e01b1b';c.lineWidth=cw*0.05;c.beginPath();c.arc(X,Y,cw*0.335,psi2a(125),psi2a(145));c.stroke();
+      // escala psi (externa, vermelha)
+      c.strokeStyle='#e01b1b';c.fillStyle='#e01b1b';c.lineWidth=cw*0.006;c.beginPath();c.arc(X,Y,cw*0.36,A(0),A(1));c.stroke();
+      for(let q=0;q<=145;q+=5){const a=psi2a(q),L=q%25===0?0.05:0.028;c.lineWidth=cw*(q%25===0?0.008:0.005);c.beginPath();c.moveTo(X+Math.cos(a)*cw*0.36,Y+Math.sin(a)*cw*0.36);c.lineTo(X+Math.cos(a)*cw*(0.36+L),Y+Math.sin(a)*cw*(0.36+L));c.stroke()}
+      c.font=`700 ${cw*0.068}px Arial,sans-serif`;c.textAlign='center';c.textBaseline='middle';
+      for(let q=0;q<=125;q+=25){const a=psi2a(q);c.fillText(String(q),X+Math.cos(a)*cw*0.45,Y+Math.sin(a)*cw*0.45)}
+      // escala bar (interna, preta)
+      c.strokeStyle='#111';c.fillStyle='#111';c.lineWidth=cw*0.005;c.beginPath();c.arc(X,Y,cw*0.33,A(0),A(1));c.stroke();
+      for(let k=0;k<=50;k++){const b=k*0.2,a=bar2a(b),maj=k%10===0,mid=k%5===0,L=maj?0.06:mid?0.045:0.028;c.lineWidth=cw*(maj?0.012:0.005);
+        c.beginPath();c.moveTo(X+Math.cos(a)*cw*0.33,Y+Math.sin(a)*cw*0.33);c.lineTo(X+Math.cos(a)*cw*(0.33-L),Y+Math.sin(a)*cw*(0.33-L));c.stroke()}
+      c.font=`700 ${cw*0.075}px Arial,sans-serif`;
+      for(let b=0;b<=10;b+=2){const a=bar2a(b);c.fillText(String(b),X+Math.cos(a)*cw*0.225,Y+Math.sin(a)*cw*0.225)}
+      c.font=`700 ${cw*0.085}px Arial,sans-serif`;c.fillText('bar',X+cw*0.05,Y+cw*0.17);c.fillStyle='#e01b1b';c.fillText('psi',X+cw*0.05,Y+cw*0.255);
+      // parafusos e batente do zero
+      [[-0.07,0.36],[0.07,0.36]].forEach(([dx,dy])=>{c.fillStyle='#9aa0a4';c.beginPath();c.arc(X+dx*cw,Y+dy*cw,cw*0.022,0,7);c.fill();c.strokeStyle='#555';c.lineWidth=cw*0.004;c.beginPath();c.moveTo(X+dx*cw-cw*0.014,Y+dy*cw);c.lineTo(X+dx*cw+cw*0.014,Y+dy*cw);c.moveTo(X+dx*cw,Y+dy*cw-cw*0.014);c.lineTo(X+dx*cw,Y+dy*cw+cw*0.014);c.stroke()});
+      const a0=A(0)-0.06;c.fillStyle='#c9cdd0';c.beginPath();c.arc(X+Math.cos(a0)*cw*0.3,Y+Math.sin(a0)*cw*0.3,cw*0.016,0,7);c.fill()},5.12);
+    const gface=new THREE.Mesh(new THREE.CircleGeometry(gR*0.97,40),new THREE.MeshStandardMaterial({map:gdial.t,emissive:'#ffffff',emissiveMap:gdial.t,emissiveIntensity:0.45,roughness:0.6}));gface.position.set(gX,gY,0.165);g.add(gface);
+    const needle=new THREE.Group();needle.position.set(gX,gY,0.18);g.add(needle);
+    const ndM=mat('#111');
+    const nd=new THREE.Mesh(new THREE.BoxGeometry(0.035,gR*0.82,0.015),ndM);nd.position.y=gR*0.36;needle.add(nd);
+    const ndT=new THREE.Mesh(new THREE.BoxGeometry(0.05,gR*0.25,0.015),ndM);ndT.position.y=-gR*0.12;needle.add(ndT); // contrapeso
+    const hub=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,0.04,16),new THREE.MeshStandardMaterial({color:'#c9a24a',metalness:0.85,roughness:0.25}));hub.rotation.x=Math.PI/2;hub.position.z=0.015;needle.add(hub);
+    const glass=new THREE.Mesh(new THREE.CircleGeometry(gR*0.98,40),new THREE.MeshStandardMaterial({color:'#ffffff',transparent:true,opacity:0.06,metalness:0.2,roughness:0.03}));glass.position.set(gX,gY,0.2);g.add(glass); // visor
+    const plug=P(cyl(0.06,0.06,0.08,dark,10));plug.position.set(gX,gY+gR+0.02,0); // bujão de enchimento da glicerina
+    needle.rotation.z=Math.PI*0.75;
+    const gpsi=v=>(0.5-v/10)*Math.PI*1.5; // bar → rotação do ponteiro (0 bar à esquerda embaixo, 10 bar à direita embaixo)
+    label('MANÔMETRO 0–10 bar',2.4,0.45,gX,gY+gR+0.5,0.05,'rgba(255,255,255,.9)','#1b2a35');
     // 2 pedestais do tubo a 3 m e 5 m da saída do filtro (num tubo de 6 m), no vão entre dois tanques
     const pedM=paint('#4a5560');[0.5,5/6].forEach(f=>{let px=xF1+LH*f;const k=Math.round((px-xb0)/sp-0.5);px=Math.min(xbL-sp/2,Math.max(xb0+sp/2,xb0+(k+0.5)*sp));
-      const yb=Hh-rH-0.15,col=P(bx(0.55,yb-yF,0.55,pedM));col.position.set(px,(yF+yb)/2,-rH-0.6);
-      const ft=P(bx(1.4,0.14,1.4,dark));ft.position.set(px,yF+0.07,-rH-0.6);
+      const yb=Hh-rH-0.15,yM=yF+pad,col=P(bx(0.55,yb-yM,0.55,pedM));col.position.set(px,(yM+yb)/2,-rH-0.6);
+      const ft=P(bx(1.4,0.14,1.4,dark));ft.position.set(px,yM+0.07,-rH-0.6); // chumbado no topo da mureta
       const arm=P(bx(0.5,0.3,rH*2+1.4,pedM));arm.position.set(px,yb-0.15,-0.3);
       const cra=P(bx(0.6,0.2,rH*2.2,dark));cra.position.set(px,Hh-rH-0.05,0); // berço
       const clamp=P(new THREE.Mesh(new THREE.TorusGeometry(rH*1.08,0.08,6,18,Math.PI),steel));clamp.rotation.set(0,Math.PI/2,0);clamp.position.set(px,Hh,0);
@@ -4761,7 +4802,7 @@ function buildDriven(l,g,r,len){
     let ctT=0;
     upd=(dt,s)=>{lampM.emissiveIntensity=s>0.05?1.4:0;
       const on=((typeof S_==='function'&&S_(l.id))||{}).state==='run';[kb,kBl,kHd].forEach(m=>m.userData.act=on?'stop':'start');key.rotation.z+=((on?-Math.PI/4:Math.PI/4)-key.rotation.z)*Math.min(1,dt*8);
-      const tgt=1.6-s*2.4;needle.rotation.z+=(tgt-needle.rotation.z)*Math.min(1,dt*3);
+      const tgt=gpsi(s*2.6+(s>0.3?Math.sin(performance.now()*0.004)*0.05:0));needle.rotation.z+=(tgt-needle.rotation.z)*Math.min(1,dt*3);
       // temperatura da água no CT: cai com a circulação pelos tanques
       const tw=s>0.3?27.5:31.5;ctTemp+=(tw-ctTemp)*Math.min(1,dt*0.15);ctT+=dt;if(ctT>0.5){ctT=0;drawFront()}};
     ext=xh1+1.6;top=Math.max(yP+2.6,Hh+4.4);depth=Math.max(18,-tkZ+tkR+zRet+4);
@@ -5224,7 +5265,7 @@ function buildWires(){
   const comb=new THREE.Mesh(new THREE.BoxGeometry(0.5,1.6,2*GP.zt),mat('#2a2f33',{roughness:0.6}));comb.position.set(xIn-0.6,yF,0);R.root.add(comb);
   G.wireTick=dv=>segs.forEach(tx=>{tx.offset.y-=dv/0.6})}
 // altura da base sob o motor (unidades de 100 mm): o motor-bomba do resfriamento fica num pedestal de 600 mm
-const motorLift=l=>mtypeOf(l)==='resfriamento'?6:0;
+const motorLift=l=>mtypeOf(l)==='resfriamento'?9:0;
 function buildMotor(l,x,floorY){
   const r=(55+42*Math.cbrt(l.kw))*S,len=r*2.4;
   const g=new THREE.Group();g.position.set(x+len/2+r*0.5,floorY+r*1.25+motorLift(l),0.9);
