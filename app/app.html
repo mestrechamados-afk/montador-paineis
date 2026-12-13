@@ -2698,24 +2698,69 @@ try{const pm=new THREE.PMREMGenerator(renderer),es=new THREE.Scene();const dome=
 const root=new THREE.ObjectLoader().parse(JSON.parse(document.getElementById('scene-data').textContent));scene.add(root);
 const box=new THREE.Box3();root.traverse(o=>{if(o.isMesh&&o.visible&&o.geometry&&!(o.material&&o.material.type==='ShadowMaterial')){o.geometry.computeBoundingBox();const b=o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);if(isFinite(b.min.x)&&b.getSize(new THREE.Vector3()).length()<120)box.union(b)}});
 root.updateMatrixWorld(true);box.makeEmpty();root.traverse(o=>{if(o.isMesh&&o.visible&&o.geometry&&o.name!=='piso'&&!(o.material&&o.material.type==='ShadowMaterial')){o.geometry.computeBoundingBox();const b=o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);if(b.getSize(new THREE.Vector3()).length()<120)box.union(b)}});
-const ctr=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());const span=Math.max(sz.x,sz.y,sz.z);
+const ctr=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());const span=Math.max(sz.x,sz.y,sz.z);cam.near=Math.max(0.05,span/4000);cam.far=Math.max(400,span*8);cam.updateProjectionMatrix(); // linhas longas (gradil) não somem no fundo
 dl.position.set(ctr.x+span*0.4,ctr.y+span,ctr.z+span*0.8);dl.target.position.copy(ctr);Object.assign(dl.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:0.5,far:span*4});
 const door=root.getObjectByName('porta');let doorOpen=door?Math.abs(door.rotation.y)>0.5:false,doorAng=doorOpen?1:0;
-const o={th:META.orb.th,ph:META.orb.ph,r:META.orb.r,tx:META.orb.tx,ty:META.orb.ty,tz:META.orb.tz};const home=Object.assign({},o);
-function fit(){o.tx=ctr.x;o.ty=ctr.y;o.tz=ctr.z;o.r=span*1.25;o.th=-0.5;o.ph=1.2}
+const o={th:META.orb.th,ph:META.orb.ph,r:META.orb.r,tx:META.orb.tx,ty:META.orb.ty,tz:META.orb.tz};const home=Object.assign({},o),goal=Object.assign({},o);
+const RMAX=Math.max(200,span*3),RMIN=Math.max(0.4,span/500),clampR=r=>Math.max(RMIN,Math.min(RMAX,r)),clampPh=p=>Math.min(Math.PI/2+0.05,Math.max(0.05,p));
+let vth=0,vph=0,auto=false,dragging=false,lastT=performance.now();const keys=new Set();
+function setGoal(g){Object.assign(goal,g);goal.r=clampR(goal.r);goal.ph=clampPh(goal.ph)}
+function fit(){setGoal({tx:ctr.x,ty:ctr.y,tz:ctr.z,r:span*1.25,th:-0.5,ph:1.2})}
+// vistas prontas (mesma convenção de ângulos do app)
+const VIEWS={frente:[0,Math.PI/2-0.03,'Frente'],lateral:[Math.PI/2,Math.PI/2-0.03,'Lateral'],traseira:[Math.PI,Math.PI/2-0.03,'Traseira'],topo:[0,0.06,'Topo'],iso:[-0.78,0.95,'Isométrica']};
+function view(k){const v=VIEWS[k];setGoal({th:v[0],ph:v[1],tx:ctr.x,ty:ctr.y,tz:ctr.z,r:span*(k==='topo'?1.15:1.3)})}
+// "Ir para": máquinas marcadas na exportação, o quadro e a cena inteira
+const targets=[];const tb=(obj,name)=>{const b=new THREE.Box3().setFromObject(obj);if(!b.isEmpty()){const s=b.getSize(new THREE.Vector3());targets.push({name:name,c:b.getCenter(new THREE.Vector3()),s:Math.max(s.x,s.y,s.z)})}};
+if(door&&door.parent)tb(door.parent,'Quadro elétrico');root.traverse(x=>{if(x.userData&&x.userData.goto)tb(x,x.userData.goto)});
+function go(i){const t=targets[i];if(!t){fit();return}setGoal({tx:t.c.x,ty:t.c.y,tz:t.c.z,r:Math.max(RMIN*4,t.s*1.7)})}
 function resize(){const w=el.clientWidth,h=el.clientHeight;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}addEventListener('resize',resize);resize();
-const pts=new Map();let pinch=0,btn=0;const c=renderer.domElement;c.style.touchAction='none';
-c.addEventListener('pointerdown',e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});btn=e.button;if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y)}});
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
+function hitAt(x,y){const r=c.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-((y-r.top)/r.height)*2+1);ray.setFromCamera(ndc,cam);
+  const h=ray.intersectObject(root,true).find(i=>i.object.visible&&i.object.isMesh&&!(i.object.material&&i.object.material.type==='ShadowMaterial'));return h?h.point:null}
+const pts=new Map();let pinch=0,mid=null,btn=0;const c=renderer.domElement;c.style.touchAction='none';
+const pan=(dx,dy)=>{const k=goal.r*0.0016;goal.tx-=dx*Math.cos(goal.th)*k;goal.tz+=dx*Math.sin(goal.th)*k;goal.ty+=dy*k};
+c.addEventListener('pointerdown',e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});btn=e.button;dragging=true;vth=vph=0;auto=false;syncAuto();
+  if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y);mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2}}});
 c.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const p=pts.get(e.pointerId),dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
-  if(pts.size===2){const [a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)o.r=Math.max(1,Math.min(200,o.r*pinch/d));pinch=d;return}
-  if(btn===2||e.shiftKey){const k=o.r*0.0016;o.tx-=dx*Math.cos(o.th)*k;o.tz+=dx*Math.sin(o.th)*k;o.ty+=dy*k}else{o.th-=dx*0.006;o.ph=Math.min(Math.PI/2+0.05,Math.max(0.12,o.ph-dy*0.006))}});
-const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=0};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);c.addEventListener('contextmenu',e=>e.preventDefault());
-c.addEventListener('wheel',e=>{e.preventDefault();o.r=Math.max(1,Math.min(200,o.r*(1+Math.sign(e.deltaY)*0.1)))},{passive:false});
-document.getElementById('bHome').onclick=()=>Object.assign(o,home);document.getElementById('bFit').onclick=fit;
-const bd=document.getElementById('bDoor');if(!door)bd.hidden=true;else{const upd=()=>bd.textContent=doorOpen?'Fechar porta':'Abrir porta';upd();bd.onclick=()=>{doorOpen=!doorOpen;upd()}}
-document.getElementById('bShot').onclick=()=>{renderer.render(scene,cam);const a=document.createElement('a');a.href=renderer.domElement.toDataURL('image/png');a.download=(META.file||'vista-3d')+'.png';document.body.appendChild(a);a.click();a.remove()};
-document.getElementById('bInfo').onclick=()=>info.hidden=!info.hidden;
-(function loop(){requestAnimationFrame(loop);if(door){const t=doorOpen?1:0;doorAng+=(t-doorAng)*0.12;door.rotation.y=-1.85*doorAng}
+  if(pts.size===2){const [a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y),m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};if(pinch)goal.r=clampR(goal.r*pinch/d);if(mid)pan(m.x-mid.x,m.y-mid.y);pinch=d;mid=m;return}
+  if(btn===2||btn===1||e.shiftKey)pan(dx,dy);else{vth=-dx*0.006;vph=-dy*0.006;goal.th+=vth;goal.ph=clampPh(goal.ph+vph)}});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2){pinch=0;mid=null}if(!pts.size)dragging=false};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);c.addEventListener('contextmenu',e=>e.preventDefault());
+// roda: aproxima em direção ao ponto sob o cursor
+c.addEventListener('wheel',e=>{e.preventDefault();const f=e.deltaY>0?1.15:1/1.15,nr=clampR(goal.r*f);
+  if(f<1){const h=hitAt(e.clientX,e.clientY);if(h){const k=1-nr/goal.r;goal.tx+=(h.x-goal.tx)*k;goal.ty+=(h.y-goal.ty)*k;goal.tz+=(h.z-goal.tz)*k}}goal.r=nr},{passive:false});
+// duplo clique: centraliza e aproxima no ponto clicado
+c.addEventListener('dblclick',e=>{const h=hitAt(e.clientX,e.clientY);if(h)setGoal({tx:h.x,ty:h.y,tz:h.z,r:Math.max(RMIN*3,goal.r*0.45)})});
+// teclado: WASD/setas andam, Q/E giram, R/F sobem/descem, +/- aproximam, espaço gira sozinho, H vista inicial, T tela cheia
+addEventListener('keydown',e=>{if(e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+  if(['w','a','s','d','q','e','r','f','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(k)){keys.add(k);if(k.startsWith('arrow'))e.preventDefault();auto=false;syncAuto()}
+  else if(k==='+'||k==='=')goal.r=clampR(goal.r/1.25);else if(k==='-'||k==='_')goal.r=clampR(goal.r*1.25);
+  else if(k===' '){e.preventDefault();auto=!auto;syncAuto()}else if(k==='h')Object.assign(goal,home);else if(k==='t')fs();
+  else if(k==='1')view('frente');else if(k==='2')view('lateral');else if(k==='3')view('topo');else if(k==='4')view('iso');else if(k==='escape')help.hidden=true});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());
+function fs(){const d=document;if(d.fullscreenElement||d.webkitFullscreenElement)(d.exitFullscreen||d.webkitExitFullscreen).call(d);else{const x=d.documentElement;(x.requestFullscreen||x.webkitRequestFullscreen).call(x)}}
+// controles na tela
+const $=id=>document.getElementById(id);
+$('bHome').onclick=()=>Object.assign(goal,home);$('bFit').onclick=fit;
+$('nZin').onclick=()=>goal.r=clampR(goal.r/1.35);$('nZout').onclick=()=>goal.r=clampR(goal.r*1.35);
+$('nRl').onclick=()=>goal.th+=0.5;$('nRr').onclick=()=>goal.th-=0.5;$('nUp').onclick=()=>goal.ph=clampPh(goal.ph-0.25);$('nDn').onclick=()=>goal.ph=clampPh(goal.ph+0.25);
+$('nFs').onclick=fs;const help=$('help');$('nHelp').onclick=()=>help.hidden=!help.hidden;$('helpX').onclick=()=>help.hidden=true;
+const nAuto=$('nAuto');function syncAuto(){nAuto.classList.toggle('on',auto);nAuto.setAttribute('aria-pressed',String(auto))}nAuto.onclick=()=>{auto=!auto;syncAuto()};
+const sv=$('sView');sv.onchange=()=>{if(sv.value)view(sv.value);sv.value=''};
+const sg=$('sGo');if(targets.length<2&&!targets.some(t=>t.name!=='Quadro elétrico'))sg.hidden=true;
+sg.innerHTML='<option value="">Ir para…</option>'+targets.map((t,i)=>'<option value="'+i+'">'+t.name.replace(/[<&]/g,'')+'</option>').join('')+'<option value="all">Cena inteira</option>';
+sg.onchange=()=>{if(sg.value==='all')fit();else if(sg.value!=='')go(+sg.value);sg.value='';c.focus&&c.focus()};
+const bd=$('bDoor');if(!door)bd.hidden=true;else{const upd=()=>bd.textContent=doorOpen?'Fechar porta':'Abrir porta';upd();bd.onclick=()=>{doorOpen=!doorOpen;upd()}}
+$('bShot').onclick=()=>{renderer.render(scene,cam);const a=document.createElement('a');a.href=renderer.domElement.toDataURL('image/png');a.download=(META.file||'vista-3d')+'.png';document.body.appendChild(a);a.click();a.remove()};
+$('bInfo').onclick=()=>info.hidden=!info.hidden;
+(function loop(){requestAnimationFrame(loop);const now=performance.now(),dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
+  if(door){const t=doorOpen?1:0;doorAng+=(t-doorAng)*0.12;door.rotation.y=-1.85*doorAng}
+  // inércia depois de soltar, giro automático e movimento pelo teclado
+  if(!dragging&&(Math.abs(vth)>1e-4||Math.abs(vph)>1e-4)){goal.th+=vth;goal.ph=clampPh(goal.ph+vph);vth*=0.9;vph*=0.9}
+  if(auto)goal.th+=dt*0.3;
+  if(keys.size){const sp=goal.r*(keys.has('shift')?1.6:0.7)*dt,fx=-Math.sin(goal.th),fz=-Math.cos(goal.th);let f=0,s=0;
+    if(keys.has('w')||keys.has('arrowup'))f+=1;if(keys.has('s')||keys.has('arrowdown'))f-=1;if(keys.has('d')||keys.has('arrowright'))s+=1;if(keys.has('a')||keys.has('arrowleft'))s-=1;
+    const rx=Math.cos(goal.th),rz=-Math.sin(goal.th);goal.tx+=(fx*f+rx*s)*sp;goal.tz+=(fz*f+rz*s)*sp;if(keys.has('r'))goal.ty+=sp;if(keys.has('f'))goal.ty-=sp;if(keys.has('q'))goal.th+=dt*1.4;if(keys.has('e'))goal.th-=dt*1.4}
+  const k=Math.min(1,dt*9);for(const p of ['th','ph','r','tx','ty','tz'])o[p]+=(goal[p]-o[p])*k;
   cam.position.set(o.tx+o.r*Math.sin(o.ph)*Math.sin(o.th),o.ty+o.r*Math.cos(o.ph),o.tz+o.r*Math.sin(o.ph)*Math.cos(o.th));cam.lookAt(o.tx,o.ty,o.tz);renderer.render(scene,cam)})();
 })();`}
 async function export3DHtml(btn){
@@ -2724,13 +2769,18 @@ async function export3DHtml(btn){
     if(R.door)R.door.name='porta';if(R.floor)R.floor.name='piso';
     const hidden=[];R.root.traverse(o=>{if(o.isSprite&&o.visible&&o.material&&o.material.depthTest===false){hidden.push(o)}});
     R.root.updateMatrixWorld(true);const swaps=[];R.root.traverse(o=>{const g=o.geometry;if(g&&/^(Tube|Extrude|Shape|Lathe|Polyhedron)/.test(g.type)){const ng=new THREE.BufferGeometry().copy(g);swaps.push([o,g]);o.geometry=ng}});
-    let json;try{json=R.root.toJSON()}finally{swaps.forEach(([o,g])=>{o.geometry.dispose();o.geometry=g})}await reencodeImages(json);
+    const tagged=[];if(model&&model.loads)model.loads.forEach(l=>{const m=R.motors&&R.motors[l.id];if(m&&m.g){m.g.userData.goto=(l.tag?l.tag+' · ':'')+l.name;tagged.push(m.g)}});
+    let json;try{json=R.root.toJSON()}finally{swaps.forEach(([o,g])=>{o.geometry.dispose();o.geometry=g});tagged.forEach(g=>{g.userData=Object.assign({},g.userData);delete g.userData.goto})} // toJSON guarda o mesmo objeto userData: troca por uma cópia em vez de apagar do arquivoawait reencodeImages(json);
     const pj=PJ(),E=curE(),kindName=(typeof KINDS!=='undefined'&&isAlt()?(KINDS.find(k=>k[0]===state.kind)||[,''])[1]:'Quadro de comando');
     const title=[pj.projeto.nome||kindName,pj.cliente.nome].filter(Boolean).join(' — ');
     const meta={bg:'#'+(R.scene.background&&R.scene.background.isColor?R.scene.background.getHexString():'dce2e7'),orb:{...R.orb},file:(curName?curName():'vista-3d').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/gi,'-').toLowerCase()};
     const lines=[kindName,`Invólucro ${E.H} × ${E.W} × ${E.D} mm`,pj.projeto.numero&&'Projeto nº '+pj.projeto.numero+' · rev. '+(pj.projeto.rev||'00'),pj.eng.nome&&'Responsável: '+pj.eng.nome+(pj.eng.crea?' · CREA '+pj.eng.crea:''),(COMP.razao||compName())&&'Elaborado por: '+(COMP.razao||compName()),'Gerado em '+new Date().toLocaleString('pt-BR')].filter(Boolean);
-    const inline=[...document.scripts].find(s=>!s.src&&s.textContent.includes('three.js r128'));
-    const threeTag=inline?`<script>${inline.textContent}<\/script>`:'<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>';
+    const inline=[...document.scripts].find(s=>!s.src&&/Three\.js Authors/.test(s.textContent.slice(0,400))&&/\.THREE=\{\}/.test(s.textContent.slice(0,1500))); // só o three.js embutido, não o script do app
+    // three.js embutido no arquivo: abre sem internet e fora do site (na nuvem o app carrega /vendor/three.min.js, que não existe no arquivo baixado)
+    let threeTag=inline?`<script>${inline.textContent}<\/script>`:'';
+    if(!threeTag){const ext=[...document.scripts].find(s=>/three(\.min)?\.js(\?|$)/.test(s.src));
+      try{const r=ext&&await fetch(ext.src);if(r&&r.ok){const t=await r.text();if(t.length>100000)threeTag=`<script>${t.replace(/<\/script/gi,'<\\/script')}<\/script>`}}catch(e){}
+      if(!threeTag)threeTag=`<script src="${'https://cdnjs.cloudflare.com/ajax/libs/'+'three.js/r128/three.min.js'}"><\/script>`}
     const logo=RLOGO();
     const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${esc(title)} · Vista 3D</title>
 <style>html,body{margin:0;height:100%;background:${meta.bg};font:14px/1.4 system-ui,"Segoe UI",Roboto,Arial,sans-serif;color:#15212C}#v{position:fixed;inset:0}#v canvas{display:block;width:100%;height:100%;cursor:grab}
@@ -2738,10 +2788,33 @@ async function export3DHtml(btn){
 .bar button{border:1px solid #d5dbe1;background:rgba(255,255,255,.92);border-radius:8px;padding:7px 12px;font:600 13px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(6px)}
 #info{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top,0px));max-width:320px;background:rgba(255,255,255,.93);border:1px solid #d5dbe1;border-radius:14px;padding:12px 14px;backdrop-filter:blur(8px);box-shadow:0 6px 20px rgba(16,32,48,.1);z-index:2}
 #info h1{font-size:17px;margin:0 0 6px}#info p{margin:2px 0;color:#5F6D78;font-size:12.5px}#info img{max-height:40px;max-width:160px;display:block;margin-bottom:8px}
-.hint{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.85);border-radius:999px;padding:5px 12px;font-size:12px;color:#5F6D78;z-index:2}</style></head>
+.hint{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.85);border-radius:999px;padding:5px 12px;font-size:12px;color:#5F6D78;z-index:2;max-width:calc(100vw - 90px)}
+.bar select{border:1px solid #d5dbe1;background:rgba(255,255,255,.92);border-radius:8px;padding:6px 8px;font:600 13px system-ui,sans-serif;cursor:pointer}
+.nav{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:2}
+.nav .g{display:flex;flex-direction:column;background:rgba(255,255,255,.94);border:1px solid #d5dbe1;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(16,32,48,.12)}
+.nav button{width:42px;height:40px;border:0;border-bottom:1px solid #e6eaee;background:transparent;font:600 18px system-ui,sans-serif;color:#15212C;cursor:pointer;display:grid;place-items:center}
+.nav button:last-child{border-bottom:0}.nav button:hover{background:#eef3f7}.nav button.on{background:#1f6feb;color:#fff}
+.nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#help{position:fixed;inset:0;display:grid;place-items:center;background:rgba(10,20,30,.35);z-index:5}#help[hidden]{display:none}
+#help .box{background:#fff;border-radius:14px;padding:18px 20px;max-width:420px;width:calc(100vw - 40px);box-shadow:0 12px 40px rgba(0,0,0,.25)}
+#help h2{margin:0 0 10px;font-size:17px}#help table{border-collapse:collapse;width:100%;font-size:13px}#help td{padding:4px 6px;border-bottom:1px solid #eef1f4;vertical-align:top}#help td:first-child{font-weight:700;white-space:nowrap;color:#1f4f8a}
+#help button{margin-top:12px;border:1px solid #d5dbe1;background:#f4f6f8;border-radius:8px;padding:7px 14px;font:600 13px system-ui,sans-serif;cursor:pointer}
+@media (max-width:640px){.hint{display:none}.nav button{width:46px;height:44px}.bar button{padding:6px 9px;font-size:12px}}</style></head>
 <body><div id="v"></div><div id="info">${logo?`<img src="${logo}" alt="Logo">`:''}<h1>${esc(title)}</h1>${lines.map(l=>`<p>${esc(l)}</p>`).join('')}</div>
-<div class="bar"><button id="bHome">Vista inicial</button><button id="bFit">Enquadrar tudo</button><button id="bDoor">Porta</button><button id="bShot">Salvar imagem</button><button id="bInfo">Informações</button></div>
-<div class="hint">Arraste para girar · role ou pince para aproximar · botão direito ou Shift + arraste para mover</div>
+<div class="bar"><select id="sGo" aria-label="Ir para"></select><select id="sView" aria-label="Vistas prontas"><option value="">Vistas…</option><option value="frente">Frente (1)</option><option value="lateral">Lateral (2)</option><option value="traseira">Traseira</option><option value="topo">Topo (3)</option><option value="iso">Isométrica (4)</option></select><button id="bHome">Vista inicial</button><button id="bFit">Enquadrar tudo</button><button id="bDoor">Porta</button><button id="bShot">Salvar imagem</button><button id="bInfo">Informações</button></div>
+<div class="nav" role="toolbar" aria-label="Navegação 3D">
+<div class="g"><button id="nZin" title="Aproximar (+)" aria-label="Aproximar">+</button><button id="nZout" title="Afastar (−)" aria-label="Afastar">−</button></div>
+<div class="g"><button id="nRl" title="Girar para a esquerda (Q)" aria-label="Girar para a esquerda"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button><button id="nRr" title="Girar para a direita (E)" aria-label="Girar para a direita"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button id="nUp" title="Ver mais de cima" aria-label="Inclinar para cima"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button><button id="nDn" title="Ver mais de lado" aria-label="Inclinar para baixo"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div>
+<div class="g"><button id="nAuto" title="Girar automaticamente (espaço)" aria-label="Girar automaticamente" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg></button><button id="nFs" title="Tela cheia (T)" aria-label="Tela cheia"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button><button id="nHelp" title="Como navegar" aria-label="Como navegar">?</button></div>
+</div>
+<div id="help" hidden><div class="box" role="dialog" aria-label="Como navegar"><h2>Como navegar</h2><table>
+<tr><td>Arrastar</td><td>Girar a vista</td></tr><tr><td>Botão direito, Shift + arrastar ou 2 dedos</td><td>Mover a vista</td></tr>
+<tr><td>Roda ou pinça</td><td>Aproximar em direção ao cursor</td></tr><tr><td>Duplo clique</td><td>Centralizar e aproximar no ponto</td></tr>
+<tr><td>W A S D / setas</td><td>Andar pela cena (Shift: mais rápido)</td></tr><tr><td>Q / E</td><td>Girar</td></tr><tr><td>R / F</td><td>Subir / descer</td></tr>
+<tr><td>+ / −</td><td>Aproximar / afastar</td></tr><tr><td>1 2 3 4</td><td>Frente, lateral, topo, isométrica</td></tr>
+<tr><td>Espaço</td><td>Girar automaticamente</td></tr><tr><td>H</td><td>Vista inicial</td></tr><tr><td>T</td><td>Tela cheia</td></tr></table>
+<button id="helpX">Fechar</button></div></div>
+<div class="hint">Arraste para girar · roda: zoom no cursor · duplo clique: aproximar · WASD: andar · ? ajuda</div>
 ${threeTag}<script id="scene-data" type="application/json">${JSON.stringify(json).replace(/</g,'\\u003c')}<\/script>
 <script>const META=${JSON.stringify(meta)};${viewerScript()}<\/script></body></html>`;
     const name=`vista-3d-${meta.file||'painel'}.html`;
@@ -4619,10 +4692,11 @@ function buildDriven(l,g,r,len){
       // ramal: anel no barrilete, luva 2"×1", válvula esfera, descida e curva até a entrada lateral da torre
       const ring=P(new THREE.Mesh(new THREE.TorusGeometry(rH*1.12,0.12,8,20),dark));ring.rotation.y=Math.PI/2;ring.position.set(xb,Hh,0);
       const luva=P(cyl(rB*1.55,rB*1.55,0.8,pvc,14));luva.position.set(xb,Hh-rH-0.35,0);
-      const yIn=y0+hB+hL+hC*0.72;tube([[xb,Hh-rH,0],[xb,yIn,0],[tx-rT*0.98,yIn,0]],rB,pvc);
+      const yIn=y0+hB+hL+hC*0.72,rIn=rT*(0.98-0.2*0.72);tube([[xb,Hh-rH,0],[xb,yIn,0],[tx-rIn+0.15,yIn,0]],rB,pvc);
       const vb=P(bx(0.85,0.85,0.85,red));vb.position.set(xb,Hh-3.2,0);
       const hdl=P(bx(1.5,0.14,0.22,red));hdl.position.set(xb+0.55,Hh-2.6,0);
-      flange(tx-rT-0.05,yIn,0,rB,'x');
+      flange(tx-rIn-0.55,yIn,0,rB,'x');flange(tx-rIn-0.32,yIn,0,rB,'x'); // par de flanges: ramal × bocal da torre
+      const noz=P(cyl(rB*1.2,rB*1.2,0.4,frpD,16));noz.rotation.z=Math.PI/2;noz.position.set(tx-rIn-0.05,yIn,0); // bocal de entrada na carcaça
       // corpo da torre: bacia, veneziana, carcaça cônica, colarinho e chaminé do ventilador
       const basin=P(cyl(rT*1.04,rT*0.92,hB,frpD,36));basin.position.set(tx,y0+hB/2,0);
       const lip=P(new THREE.Mesh(new THREE.TorusGeometry(rT*1.04,0.1,6,36),frpD));lip.rotation.x=Math.PI/2;lip.position.set(tx,y0+hB,0);
@@ -4679,16 +4753,27 @@ function buildDriven(l,g,r,len){
     let ctTemp=31.5;const ctCan=document.createElement('canvas');ctCan.width=160;ctCan.height=120;const ctTex=new THREE.CanvasTexture(ctCan);
     const drawFront=()=>{const c=ctCan.getContext('2d'),cw=160,ch=120;c.fillStyle='#d7dbde';c.fillRect(0,0,cw,ch);c.strokeStyle='#2e8b57';c.lineWidth=cw*0.015;c.strokeRect(cw*0.02,ch*0.02,cw*0.96,ch*0.96);
       c.fillStyle='#1d2327';c.fillRect(cw*0.36,ch*0.18,cw*0.3,ch*0.3);c.fillStyle='#ff3b30';c.font=`700 ${ch*0.14}px monospace`;c.fillText(ctTemp.toFixed(1),cw*0.39,ch*0.38);
-      c.fillStyle='#1d2327';c.font=`700 ${ch*0.09}px "Barlow Condensed",sans-serif`;c.fillText('CT  °C',cw*0.43,ch*0.58);c.fillText('CHAVE',cw*0.06,ch*0.2);c.fillText('LUZ',cw*0.8,ch*0.12);c.fillText('SEL.',cw*0.55,ch*0.88);
-      c.strokeStyle='#1d2327';c.lineWidth=cw*0.012;c.strokeRect(cw*0.08,ch*0.26,cw*0.12,ch*0.14);c.beginPath();c.arc(cw*0.47,ch*0.8,ch*0.07,0,7);c.stroke();c.beginPath();c.moveTo(cw*0.47,ch*0.8);c.lineTo(cw*0.51,ch*0.75);c.stroke();ctTex.needsUpdate=true};
+      c.fillStyle='#1d2327';c.font=`700 ${ch*0.09}px "Barlow Condensed",sans-serif`;c.fillText('CT  °C',cw*0.43,ch*0.58);c.fillText('CHAVE',cw*0.06,ch*0.15);c.fillText('LUZ',cw*0.79,ch*0.12);c.fillText('SEL.',cw*0.57,ch*0.9);
+      c.font=`700 ${ch*0.07}px "Barlow Condensed",sans-serif`;c.fillText('0',cw*0.06,ch*0.5);c.fillText('I',cw*0.2,ch*0.5);c.fillText('MAN',cw*0.33,ch*0.68);c.fillText('0',cw*0.46,ch*0.64);c.fillText('AUT',cw*0.55,ch*0.68);ctTex.needsUpdate=true};
     drawFront();
     const fp=new THREE.Mesh(new THREE.PlaneGeometry(4,3),new THREE.MeshStandardMaterial({map:ctTex}));fp.position.set(px0,yF+16,pz+1.01);g.add(fp);
     const lampM=new THREE.MeshStandardMaterial({color:'#1b5e20',emissive:'#00e676',emissiveIntensity:0,roughness:0.3});
     const lamp=new THREE.Mesh(new THREE.SphereGeometry(0.22,14,10),lampM);lamp.position.set(px0+1.3,yF+16.85,pz+1.1);g.add(lamp);
+    const fz=pz+1.0,blk=mat('#1d2125',{roughness:0.45});
+    const lr=P(cyl(0.3,0.3,0.1,steel,24));lr.rotation.x=Math.PI/2;lr.position.set(px0+1.3,yF+16.85,fz+0.05); // aro do sinaleiro
+    [[0,0.47,1.34,0.08],[0,-0.47,1.34,0.08],[-0.63,0,0.08,1.02],[0.63,0,0.08,1.02]].forEach(([dx,dy,w,h])=>{const fr=P(bx(w,h,0.1,blk));fr.position.set(px0+0.04+dx,yF+16.5+dy,fz+0.05)}); // moldura do CT
+    const kX=px0-1.44,kY=yF+16.5,kb=P(cyl(0.32,0.32,0.18,blk,24));kb.rotation.x=Math.PI/2;kb.position.set(kX,kY,fz+0.09);clickable(kb,'start',l.id);
+    const key=new THREE.Group();key.position.set(kX,kY,fz+0.2);g.add(key);
+    const kBl=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.34,0.06),steel);key.add(kBl);const kHd=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.2,0.06),mat('#c8a030',{metalness:0.6,roughness:0.35}));kHd.position.y=0.26;key.add(kHd);
+    [kBl,kHd].forEach(m=>{m.userData.act='start';m.userData.id=l.id;m.userData.noPress=true;if(R.clk)R.clk.push(m)}); // a chave também liga/desliga
+    const sX=px0-0.12,sY=yF+15.1,sb=P(cyl(0.3,0.3,0.12,blk,24));sb.rotation.x=Math.PI/2;sb.position.set(sX,sY,fz+0.06);
+    const knob=new THREE.Group();knob.position.set(sX,sY,fz+0.16);g.add(knob);knob.rotation.z=-Math.PI/4; // seletora em AUT
+    const kn=new THREE.Mesh(new THREE.BoxGeometry(0.13,0.48,0.14),mat('#111417'));knob.add(kn);const kl=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.2,0.01),mat('#f2f2f2'));kl.position.set(0,0.12,0.075);knob.add(kl);
     tube([[px0-1.4,yF+14.5,pz],[px0-1.4,r*1.7,pz],[len*0.08,r*1.7,pz],[len*0.08,r*1.7,0.3]],0.09,mat('#1c1f22',{roughness:0.6}));
     label('PAINEL 40×30×20 cm',3.4,0.6,px0,yF+18,pz+0.6,'rgba(255,255,255,.9)','#1b2a35');
     let ctT=0;
     upd=(dt,s)=>{fans.forEach(f=>f.rotation.y+=s*dt*16);lampM.emissiveIntensity=s>0.05?1.4:0;
+      const on=((typeof S_==='function'&&S_(l.id))||{}).state==='run';[kb,kBl,kHd].forEach(m=>m.userData.act=on?'stop':'start');key.rotation.z+=((on?-Math.PI/4:Math.PI/4)-key.rotation.z)*Math.min(1,dt*8);
       const tgt=1.6-s*2.4;needle.rotation.z+=(tgt-needle.rotation.z)*Math.min(1,dt*3);
       // vapor: sobe, espalha e some; só com os ventiladores girando
       vM.opacity+=((s>0.3?0.55:0)-vM.opacity)*Math.min(1,dt*2);
